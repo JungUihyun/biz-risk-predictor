@@ -1,8 +1,10 @@
-"""결정 트리 / 랜덤 포레스트 분류 모델 학습 + GridSearchCV 튜닝 + 평가.
+"""결정 트리 / 랜덤 포레스트 / LightGBM / XGBoost 분류 모델 학습 + GridSearchCV 튜닝 + 평가.
 
 사용법 (ml/ 디렉터리에서):
     python -m pipeline.train                    # 튜닝은 5만 건 샘플, 최종 학습은 전체
     python -m pipeline.train --tune-sample 0    # 전체 데이터로 튜닝 (오래 걸림)
+
+웹 서비스(API)는 model.joblib(랜덤 포레스트)를 사용한다. 부스팅 모델은 비교용으로 따로 저장한다.
 """
 import argparse
 import json
@@ -10,16 +12,49 @@ import json
 import joblib
 import numpy as np
 import pandas as pd
+from lightgbm import LGBMClassifier
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import (accuracy_score, confusion_matrix, f1_score, precision_score,
-                             recall_score, roc_auc_score)
+from sklearn.metrics import (accuracy_score, average_precision_score, confusion_matrix, f1_score,
+                             precision_score, recall_score, roc_auc_score)
 from sklearn.model_selection import GridSearchCV, StratifiedKFold
 from sklearn.tree import DecisionTreeClassifier
+from xgboost import XGBClassifier
 
 from .config import (ARTIFACT_DIR, FEATURE_COLS, FEATURES, PROCESSED_DIR, RISK_BANDS,
-                     RISK_QUANTILE, TARGET_COL, TEST_QUARTERS)
+                     RISK_CLOSE_RATE, TARGET_COL, TEST_QUARTERS)
 
 SEED = 42
+
+
+def param_grids(pos_weight: float) -> dict:
+    """모델별 탐색 공간. pos_weight = 정상 수 ÷ 고위험 수 (XGBoost의 클래스 가중치).
+
+    고위험이 약 18%뿐이라 가중치 없이 학습하면 기준 0.5에서 거의 모두 "정상"으로 예측한다.
+    네 모델을 같은 조건에서 비교하도록 모두 클래스 가중치(balanced)를 고정해 적용한다.
+    """
+    return {**PARAM_GRIDS, **{
+        "lightgbm": (
+            LGBMClassifier(learning_rate=0.05, subsample=0.8, subsample_freq=1, colsample_bytree=0.8,
+                           random_state=SEED, verbose=-1),
+            {
+                "n_estimators": [300, 600],
+                "num_leaves": [31, 63],
+                "min_child_samples": [50, 200],
+                "class_weight": ["balanced"],
+            },
+        ),
+        "xgboost": (
+            XGBClassifier(learning_rate=0.05, subsample=0.8, colsample_bytree=0.8, tree_method="hist",
+                          eval_metric="auc", random_state=SEED),
+            {
+                "n_estimators": [300, 600],
+                "max_depth": [4, 6, 8],
+                "min_child_weight": [1, 10],
+                "scale_pos_weight": [round(pos_weight, 2)],
+            },
+        ),
+    }}
+
 
 PARAM_GRIDS = {
     "decision_tree": (
@@ -28,7 +63,7 @@ PARAM_GRIDS = {
             "max_depth": [4, 6, 8, 12],
             "min_samples_split": [20, 50, 100],
             "min_samples_leaf": [10, 30, 50],
-            "class_weight": [None, "balanced"],
+            "class_weight": ["balanced"],
         },
     ),
     "random_forest": (
@@ -37,21 +72,21 @@ PARAM_GRIDS = {
             "max_depth": [8, 12, 16],
             "min_samples_split": [20, 50],
             "min_samples_leaf": [10, 30],
-            "class_weight": [None, "balanced"],
+            "class_weight": ["balanced"],
         },
     ),
 }
 
 
 def split_and_label(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
-    """시간 기준 분할 후, 학습 구간에서만 업종 대분류별 임곗값을 계산해 레이블을 만든다."""
+    """시간 기준 분할 후, 모든 업종에 같은 기준(다음 분기 폐업률 > RISK_CLOSE_RATE%)으로 레이블을 만든다."""
     cutoff = df["qidx"].max() - TEST_QUARTERS + 1
     train, test = df[df["qidx"] < cutoff].copy(), df[df["qidx"] >= cutoff].copy()
 
-    thresholds = train.groupby("industry_group")["next_close_rate"].quantile(RISK_QUANTILE).to_dict()
     for part in (train, test):
-        th = part["industry_group"].map(thresholds)
-        part[TARGET_COL] = (part["next_close_rate"] > th).astype(int)
+        part[TARGET_COL] = (part["next_close_rate"] > RISK_CLOSE_RATE).astype(int)
+    thresholds = {"all": RISK_CLOSE_RATE,
+                  "train_quantile": float((train["next_close_rate"] <= RISK_CLOSE_RATE).mean())}
     return train, test, thresholds
 
 
@@ -64,17 +99,24 @@ def to_xy(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
     return X, y
 
 
-def evaluate(model, X: np.ndarray, y: np.ndarray) -> dict:
-    proba = model.predict_proba(X)[:, 1]
-    pred = (proba >= 0.5).astype(int)
+def scores(y: np.ndarray, score: np.ndarray, pred: np.ndarray) -> dict:
+    """모든 성능 지표. score는 순위용 점수(확률), pred는 0/1 예측."""
+    tn, fp, fn, tp = confusion_matrix(y, pred, labels=[0, 1]).ravel()
     return {
         "accuracy": accuracy_score(y, pred),
         "precision": precision_score(y, pred, zero_division=0),
         "recall": recall_score(y, pred, zero_division=0),
+        "specificity": tn / (tn + fp) if tn + fp else 0.0,  # 실제 정상 중 정상으로 맞힌 비율
         "f1": f1_score(y, pred, zero_division=0),
-        "roc_auc": roc_auc_score(y, proba),
-        "confusion_matrix": confusion_matrix(y, pred).tolist(),
+        "roc_auc": roc_auc_score(y, score),
+        "pr_auc": average_precision_score(y, score),
+        "confusion_matrix": [[int(tn), int(fp)], [int(fn), int(tp)]],
     }
+
+
+def evaluate(model, X: np.ndarray, y: np.ndarray) -> dict:
+    proba = model.predict_proba(X)[:, 1]
+    return scores(y, proba, (proba >= 0.5).astype(int))
 
 
 def main() -> None:
@@ -98,11 +140,12 @@ def main() -> None:
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=SEED)
     results, best_models = {}, {}
 
-    # 베이스라인: "이번 분기 폐업률이 높으면 다음 분기도 위험" — 모델이 이보다 나아야 의미가 있다
+    # 베이스라인: "이번 분기 폐업률이 기준(5%)을 넘으면 다음 분기도 위험" — 모델이 이보다 나아야 의미가 있다
     close_now = test["close_rate"].to_numpy()
-    results["baseline_close_rate"] = {"test": {"roc_auc": roc_auc_score(y_test, close_now)}}
+    results["baseline_close_rate"] = {"test": scores(y_test, close_now, (close_now > RISK_CLOSE_RATE).astype(int))}
     print(f"베이스라인(현재 폐업률만 사용) Test AUC: {results['baseline_close_rate']['test']['roc_auc']:.3f}")
-    for name, (estimator, grid) in PARAM_GRIDS.items():
+    pos_weight = (y_train == 0).sum() / max((y_train == 1).sum(), 1)
+    for name, (estimator, grid) in param_grids(pos_weight).items():
         print(f"\n=== {name} GridSearchCV ===")
         # 중첩 병렬(GridSearch × 포레스트)은 메모리를 많이 써서 작업자 프로세스가 죽을 수 있다
         # → 튜닝 중에는 GridSearch만 병렬로 돌리고, 최종 학습에서만 포레스트를 병렬로 돌린다
@@ -123,6 +166,8 @@ def main() -> None:
     model = best_models["random_forest"]
     joblib.dump(model, ARTIFACT_DIR / "model.joblib", compress=3)
     joblib.dump(best_models["decision_tree"], ARTIFACT_DIR / "decision_tree.joblib", compress=3)
+    for name in ("lightgbm", "xgboost"):
+        joblib.dump(best_models[name], ARTIFACT_DIR / f"{name}.joblib", compress=3)
     # API 서버는 artifacts 폴더만 있으면 동작하도록 최신 분기 피처도 함께 저장
     latest = pd.read_parquet(PROCESSED_DIR / "latest.parquet")
     latest[["quarter", "dong_code", "dong_name", "industry_code", "industry_name",
@@ -131,7 +176,7 @@ def main() -> None:
     meta = {
         "features": FEATURES,
         "thresholds": thresholds,
-        "risk_quantile": RISK_QUANTILE,
+        "risk_close_rate": RISK_CLOSE_RATE,
         "risk_bands": RISK_BANDS,
         "train_quarters": [train["quarter"].min(), train["quarter"].max()],
         "test_quarters": [test["quarter"].min(), test["quarter"].max()],

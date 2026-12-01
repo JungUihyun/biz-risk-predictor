@@ -34,7 +34,7 @@
 | --- | --- |
 | **데이터 누수 차단** | 같은 분기 폐업률로 레이블과 피처를 함께 만들지 않고, **t분기 피처로 t+1분기 위험을 예측** |
 | **시간 기준 분할** | 무작위 분할 대신 마지막 4개 분기를 테스트셋으로 사용해 실제 사용 상황과 일치 |
-| **업종별 레이블 기준** | 외식/서비스/소매 대분류별 70분위수를 학습 구간에서만 계산해 업종 편향과 누출 방지 |
+| **단일 레이블 기준** | 모든 업종에 "다음 분기 폐업률 5% 초과"(학습 구간 80분위수)를 적용해 점포 수 편향 완화 |
 | **EDA 기반 보정** | 37개 업종은 추정매출이 아예 없음을 발견 → 중앙값으로 채우기 전에 `has_sales` 피처 추가 |
 | **설명 가능성 검증** | TreeSHAP 가법성(`base + ΣSHAP == predict_proba`)을 코드에서 `assert`로 확인 |
 | **목업 모드** | ML 서버가 없어도 Next.js가 목업 응답으로 동작해 프론트엔드를 따로 개발할 수 있음 |
@@ -53,7 +53,7 @@ flowchart LR
 
 | 영역 | 기술 |
 | --- | --- |
-| Data / ML | pandas, NumPy, scikit-learn (DecisionTree, RandomForest, GridSearchCV), SHAP, matplotlib |
+| Data / ML | pandas, NumPy, scikit-learn (DecisionTree, RandomForest, GridSearchCV), LightGBM, XGBoost, SHAP, matplotlib |
 | API | FastAPI, Uvicorn |
 | Web | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4, Recharts 3 |
 | Deploy (예정) | Vercel · Heroku/Azure (GitHub Student Pack) · Namecheap `.me` — **운영비 $0** |
@@ -119,7 +119,8 @@ npm run dev
 - [x] 인증키 발급 및 실데이터 수집 (점포 77.5만 · 매출 37.6만 · 유동인구 9,350행)
 - [x] 실데이터 1차 모델 (RF Test AUC 0.734) 및 SHAP 해석
 - [x] 거시경제 지표 5개(ECOS) 넣은 모델과 안 넣은 모델 비교 → 안 넣은 쪽이 나아 **최종 모델에서 제외** ([05 모델링 §5.1](docs/05_modeling.md))
-- [ ] 레이블 재설계(점포 수 편향 완화), 확률 보정, Recall 중심 threshold (8~10주차)
+- [x] 레이블 재설계: 모든 업종에 "다음 분기 폐업률 5% 초과" 단일 기준 적용, LightGBM과 XGBoost 추가 비교 ([05 모델링](docs/05_modeling.md))
+- [ ] 증감률 피처 확대, 업종 정보 세분화, 확률 보정 (최종 발표 전)
 - [ ] 배포: Vercel + Heroku + 커스텀 도메인 (14주차)
 - [ ] 확장: 행정동 지도 시각화, 상권변화지표·상주/직장인구 피처
 

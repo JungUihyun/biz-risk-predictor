@@ -2,7 +2,7 @@
 
 train.py가 찾은 랜덤 포레스트 최적 파라미터를 고정하고, 피처 묶음만 바꿔서
 같은 시간 기준 분할(학습 2021Q1~2025Q1 → 테스트 2025Q2~2026Q1)로 성능을 비교한다.
-결과: 거시지표를 넣을수록 테스트 성능이 조금씩 떨어져 최종 모델에서는 빼기로 했다 (config.MACRO_FEATURES).
+결과(업종별 상위 30% 레이블 기준): 거시지표를 넣어도 테스트 성능이 나아지지 않아 최종 모델에서는 빼기로 했다 (config.MACRO_FEATURES).
 
 사용법 (ml/ 디렉터리에서, train.py 실행 후):
     python -m pipeline.ablation_macro
@@ -12,10 +12,9 @@ import json
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import f1_score, recall_score, roc_auc_score
 
 from .config import ARTIFACT_DIR, FEATURE_COLS, MACRO_COLS, PROCESSED_DIR, TARGET_COL
-from .train import SEED, split_and_label
+from .train import SEED, scores, split_and_label
 
 BASE_COLS = FEATURE_COLS  # 최종 모델 피처 (상권 17개)
 FEATURE_SETS = {
@@ -39,11 +38,12 @@ def main() -> None:
         model = RandomForestClassifier(n_estimators=200, n_jobs=-1, random_state=SEED, **params)
         model.fit(train[cols].to_numpy(), y_tr)
         proba = model.predict_proba(test[cols].to_numpy())[:, 1]
-        pred = (proba >= 0.5).astype(int)
+        m = scores(y_te, proba, (proba >= 0.5).astype(int))
         imp = dict(zip(cols, model.feature_importances_))
         rows.append({
             "피처 묶음": name, "피처 수": len(cols),
-            "Test AUC": roc_auc_score(y_te, proba), "Recall": recall_score(y_te, pred), "F1": f1_score(y_te, pred),
+            "Test AUC": m["roc_auc"], "Accuracy": m["accuracy"], "Precision": m["precision"],
+            "Recall": m["recall"], "F1": m["f1"],
             "거시지표 중요도 합": sum(imp.get(c, 0) for c in MACRO_COLS),
         })
         print(rows[-1])
