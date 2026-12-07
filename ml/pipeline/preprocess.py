@@ -43,9 +43,11 @@ def build_stores(stores: pd.DataFrame) -> pd.DataFrame:
         "SVC_INDUTY_CD": "industry_code", "SVC_INDUTY_CD_NM": "industry_name",
         "STOR_CO": "store_count", "SIMILR_INDUTY_STOR_CO": "similar_store_count",
         "FRC_STOR_CO": "franchise_count", "OPBIZ_RT": "open_rate", "CLSBIZ_RT": "close_rate",
+        "CLSBIZ_STOR_CO": "close_count",
     })
+    # 원천 폐업률(CLSBIZ_RT) = 폐업 점포 수 ÷ 유사업종 점포 수 × 100 (유사업종 점포 수 = 일반 + 프랜차이즈 점포 수)
     df = df[KEY_COLS + ["dong_name", "industry_name", "store_count", "similar_store_count",
-                        "franchise_count", "open_rate", "close_rate"]].copy()
+                        "franchise_count", "open_rate", "close_rate", "close_count"]].copy()
     df["franchise_ratio"] = df["franchise_count"] / df["similar_store_count"].replace(0, np.nan)
     df["industry_group"] = df["industry_code"].str[:3]
     return df
@@ -111,6 +113,23 @@ def add_change_features(df: pd.DataFrame) -> pd.DataFrame:
     return pd.concat([df, pd.DataFrame(new, index=df.index).replace([np.inf, -np.inf], np.nan)], axis=1)
 
 
+def add_group_close_rate(df: pd.DataFrame, key: str, name: str) -> pd.DataFrame:
+    """key(업종 또는 행정동) 전체의 폐업률: 같은 분기 모든 조합의 폐업 점포 수 합 ÷ 유사업종 점포 수 합 × 100.
+    name_4q는 최근 4개 분기(t ~ t-3)를 합쳐서 계산한다. 점포 5곳 미만 조합도 포함해야 하므로 필터 전에 호출한다."""
+    cols = ["close_count", "similar_store_count"]
+    per_q = df.groupby([key, "qidx"])[cols].sum().reset_index()
+    per_q[name] = per_q["close_count"] / per_q["similar_store_count"].replace(0, np.nan) * 100
+    shifted = []
+    for k in range(4):  # t, t-1, t-2, t-3 분기를 t에 모아 합친다
+        part = per_q[[key, "qidx", *cols]].copy()
+        part["qidx"] += k
+        shifted.append(part)
+    roll = pd.concat(shifted).groupby([key, "qidx"])[cols].sum()
+    per_q = per_q.merge((roll["close_count"] / roll["similar_store_count"].replace(0, np.nan) * 100)
+                        .rename(f"{name}_4q"), on=[key, "qidx"], how="left")
+    return df.merge(per_q[[key, "qidx", name, f"{name}_4q"]], on=[key, "qidx"], how="left")
+
+
 def build_dataset() -> tuple[pd.DataFrame, pd.DataFrame]:
     stores, sales, flpop = load_raw()
     df = build_stores(stores)
@@ -127,6 +146,9 @@ def build_dataset() -> tuple[pd.DataFrame, pd.DataFrame]:
     df["sales_per_store"] = df["sales_amount"] / df["similar_store_count"].replace(0, np.nan)
     df["pop_per_store"] = df["floating_pop"] / df["similar_store_count"].replace(0, np.nan)
     df = add_change_features(df)
+    # 업종 서울 전체 폐업률 (최종 피처) / 행정동 전체 폐업률 (비교 실험용, ablation_industry.py)
+    df = add_group_close_rate(df, "industry_code", "ind_close_rate")
+    df = add_group_close_rate(df, "dong_code", "dong_close_rate")
     for grp in INDUSTRY_GROUPS:
         df[f"grp_{grp}"] = (df["industry_group"] == grp).astype(int)
 

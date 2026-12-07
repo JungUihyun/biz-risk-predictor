@@ -89,9 +89,17 @@ CHANGE_FEATURE_GROUPS = {
     },
 }
 CHANGE_FEATURES = {k: v for group in CHANGE_FEATURE_GROUPS.values() for k, v in group.items()}
-FEATURES = {**BASE_FEATURES, **CHANGE_FEATURES}
+# 3) 업종 수준 피처 2개 (2차 중간 발표 피드백 "업종을 3개로 줄이면 성능이 떨어진다" 반영, ablation_industry.py로 비교)
+#    같은 분기 서울 전체 행정동에서 이 업종의 폐업 점포 수 합 ÷ 유사업종 점포 수 합 × 100 (점포 5곳 미만 조합도 포함)
+#    레이블을 쓰지 않으므로 누수가 없고, 업종 100개를 원-핫으로 넣는 것과 성능이 같으면서 피처는 2개뿐이다
+INDUSTRY_FEATURES = {
+    "ind_close_rate": "업종 서울 전체 폐업률(현재 분기)",
+    "ind_close_rate_4q": "업종 서울 전체 폐업률(최근 4개 분기)",
+}
+FEATURES = {**BASE_FEATURES, **CHANGE_FEATURES, **INDUSTRY_FEATURES}
 BASE_COLS = list(BASE_FEATURES.keys())
 CHANGE_COLS = list(CHANGE_FEATURES.keys())
+INDUSTRY_COLS = list(INDUSTRY_FEATURES.keys())
 FEATURE_COLS = list(FEATURES.keys())
 
 # 거시경제 지표 (한국은행 ECOS, 분기별 전국 값 — 같은 분기의 모든 행에 동일하게 붙는다)

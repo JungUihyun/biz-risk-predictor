@@ -18,15 +18,15 @@ from lightgbm import LGBMClassifier
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import roc_auc_score
 
-from .config import (ARTIFACT_DIR, BASE_COLS, CHANGE_COLS, CHANGE_FEATURE_GROUPS, FEATURE_COLS, PROCESSED_DIR,
-                     TARGET_COL)
+from .config import ARTIFACT_DIR, BASE_COLS, CHANGE_COLS, CHANGE_FEATURE_GROUPS, PROCESSED_DIR, TARGET_COL
 from .train import SEED, param_grids, scores, split_and_label
 
 FEATURE_SETS = {
     f"기본 피처 ({len(BASE_COLS)}개)": BASE_COLS,
     **{f"+ {name} ({len(g)}개)": BASE_COLS + list(g) for name, g in CHANGE_FEATURE_GROUPS.items()},
-    f"+ 증감률 전체 ({len(FEATURE_COLS)}개, 최종)": FEATURE_COLS,
+    f"+ 증감률 전체 ({len(BASE_COLS) + len(CHANGE_COLS)}개)": BASE_COLS + CHANGE_COLS,
 }
+ALL_CHANGE = BASE_COLS + CHANGE_COLS  # 업종 수준 피처(ablation_industry.py)는 빼고 증감률 효과만 본다
 
 
 def make_model(name: str, params: dict):
@@ -59,7 +59,7 @@ def main() -> None:
     for name in ("lightgbm", "random_forest"):
         params = meta["results"][name]["best_params"]
         experiments = [(label, cols, train) for label, cols in FEATURE_SETS.items()]
-        experiments.append((f"+ 증감률 전체, 2021년 학습 제외", FEATURE_COLS, train[train["quarter"] >= "20221"]))
+        experiments.append(("+ 증감률 전체, 2021년 학습 제외", ALL_CHANGE, train[train["quarter"] >= "20221"]))
         for label, cols, tr in experiments:
             row = {"모델": name, "피처 묶음": label, "학습 행 수": len(tr), **run(make_model(name, params), tr, test, cols)}
             rows.append(row)
