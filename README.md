@@ -12,8 +12,9 @@
 ![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs)
 ![Tailwind](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?logo=tailwindcss&logoColor=white)
 
-> 📌 **진행 상태 (2026-10 · 중간 발표 단계)**: 기획 확정 → **실데이터 확보(약 116만 행)** → 1차 모델 학습 → 웹 프로토타입 연동까지 완료했습니다.
-> 서울 425개 행정동 × 100개 업종, 2021Q1~2026Q2. 1차 Random Forest **Test AUC 0.734** (단순 베이스라인 0.558). 개선은 8~10주차에 진행합니다.
+> 📌 **진행 상태 (2026-12 · 최종 발표 단계)**: 실데이터(약 116만 행) → 분석 데이터 44만 행 → 피처 37개 → 모델 4종 비교 → 웹 서비스 연동까지 완료했습니다.
+> 서울 425개 행정동 × 100개 업종, 2021Q1~2026Q2. 레이블은 "다음 분기 폐업률 5% 초과". 미래 4개 분기 테스트에서 Random Forest **AUC 0.701**, LightGBM과 XGBoost 0.703 (단순 규칙 0.528). 위험 점수 상위 10%의 실제 고위험 비율은 36.6%로 평균의 2.2배입니다.
+> 최종 제출 노트북: [`ml/notebooks/final_project.ipynb`](ml/notebooks/final_project.ipynb) (원본 CSV → 전처리 → 학습 → 평가 → 해석, 출력 포함)
 
 | 대시보드 | 진단 결과 | 맞춤형 리포트 |
 | --- | --- | --- |
@@ -36,6 +37,7 @@
 | **시간 기준 분할** | 무작위 분할 대신 마지막 4개 분기를 테스트셋으로 사용해 실제 사용 상황과 일치 |
 | **단일 레이블 기준** | 모든 업종에 "다음 분기 폐업률 5% 초과"(학습 구간 80분위수)를 적용해 점포 수 편향 완화 |
 | **EDA 기반 보정** | 37개 업종은 추정매출이 아예 없음을 발견 → 중앙값으로 채우기 전에 `has_sales` 피처 추가 |
+| **비교 실험으로 피처 결정** | 증감률 18개(+0.003), 업종 서울 전체 폐업률 2개(+0.010)는 채택하고, 거시경제 지표와 행정동 전체 폐업률은 효과가 없어 제외 |
 | **설명 가능성 검증** | TreeSHAP 가법성(`base + ΣSHAP == predict_proba`)을 코드에서 `assert`로 확인 |
 | **목업 모드** | ML 서버가 없어도 Next.js가 목업 응답으로 동작해 프론트엔드를 따로 개발할 수 있음 |
 
@@ -84,6 +86,9 @@ python -m pipeline.train
 python -m pipeline.explain
 cd ..
 
+# 1-1) 제출용 노트북 (data/raw 원본 CSV만 있으면 혼자 실행됨, 약 17분)
+jupyter nbconvert --to notebook --execute --inplace ml/notebooks/final_project.ipynb
+
 # 2) API 서버  → http://localhost:8000/docs
 cd api && uvicorn app.main:app --reload --port 8000
 
@@ -107,7 +112,7 @@ npm run dev
 | [02 데이터셋 확보 가이드](docs/02_dataset_guide.md) | 인증키 발급 단계별 안내, 컬럼 명세, 수집·임시 데이터 |
 | [03 GitHub Student Pack 가이드](docs/03_github_student_pack.md) | 신청 방법, 배포 옵션 비교, 도메인 연결 |
 | [04 아키텍처 & API 명세](docs/04_architecture.md) | 구조도, 디렉터리, 엔드포인트, 환경변수 |
-| [05 모델링 리포트](docs/05_modeling.md) | 레이블 설계, 튜닝, 평가, SHAP 해석 |
+| [05 모델링 리포트](docs/05_modeling.md) | 레이블 설계, 피처 37개, 튜닝, 평가, 비교 실험, 오류 분석, 변수 해석 |
 | [06 중간 발표 자료](docs/06_presentation.md) | 슬라이드 구성안 · [1차 PPT](docs/presentation/biz-risk-predictor_mid_public.pptx) (데이터 확보·형식·계획) · [2차 PPT](docs/presentation/biz-risk-predictor_mid2_public.pptx) (피처·레이블·중간 결과) |
 | [07 개발 일지](docs/07_devlog.md) | 날짜별 작업, 의사결정 기록, 트러블슈팅 |
 
@@ -121,7 +126,9 @@ npm run dev
 - [x] 거시경제 지표 5개(ECOS) 넣은 모델과 안 넣은 모델 비교 → 안 넣은 쪽이 나아 **최종 모델에서 제외** ([05 모델링 §5.1](docs/05_modeling.md))
 - [x] 레이블 재설계: 모든 업종에 "다음 분기 폐업률 5% 초과" 단일 기준 적용, LightGBM과 XGBoost 추가 비교 ([05 모델링](docs/05_modeling.md))
 - [x] 증감률 피처 18개 추가 (전분기, 전년 동기, 최근 4개 분기), 피처 35개로 재학습
-- [ ] 업종 정보 세분화, 제출용 노트북, 확률 보정 (최종 발표 전)
+- [x] 업종 정보 세분화: 업종 서울 전체 폐업률 2개 추가, 피처 37개로 재학습 (RF AUC 0.690 → 0.701)
+- [x] 최종 제출 노트북 (원본 CSV부터 평가, 해석까지 한 파일에서 재현)
+- [ ] 확률 보정, 레이블 20곳 경계 효과 보완
 - [ ] 배포: Vercel + Heroku + 커스텀 도메인 (14주차)
 - [ ] 확장: 행정동 지도 시각화, 상권변화지표·상주/직장인구 피처
 
