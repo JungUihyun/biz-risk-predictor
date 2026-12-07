@@ -69,14 +69,46 @@ def build_flpop(flpop: pd.DataFrame) -> pd.DataFrame:
     return df[["quarter", "dong_code", "floating_pop", "weekend_pop_ratio"]]
 
 
-def add_qoq(df: pd.DataFrame, col: str, out: str) -> pd.DataFrame:
-    """전분기 대비 증감률. 직전 분기 데이터가 없으면 NaN."""
-    df = df.sort_values(["dong_code", "industry_code", "qidx"])
-    g = df.groupby(["dong_code", "industry_code"])
-    prev_val, prev_q = g[col].shift(1), g["qidx"].shift(1)
-    valid = (df["qidx"] - prev_q) == 1
-    df[out] = np.where(valid, (df[col] - prev_val) / prev_val.replace(0, np.nan), np.nan)
-    return df
+def lagged(df: pd.DataFrame, cols: list[str], k: int) -> pd.DataFrame:
+    """같은 (행정동, 업종)의 k분기 전 값. 그 분기 데이터가 없으면 NaN (분기가 비어 있어도 정확히 k분기 전만 본다)."""
+    keys = ["dong_code", "industry_code", "qidx"]
+    past = df[keys + cols].copy()
+    past["qidx"] += k
+    return df[keys].merge(past, on=keys, how="left")[cols].set_axis(df.index)
+
+
+def growth(cur: pd.Series, past: pd.Series) -> pd.Series:
+    """증감률 (현재-과거)/과거. 과거가 0이면 계산할 수 없으므로 NaN."""
+    return (cur - past) / past.replace(0, np.nan)
+
+
+def add_change_features(df: pd.DataFrame) -> pd.DataFrame:
+    """전분기, 전년 동기, 최근 4개 분기 기준의 증감률 피처 (config.BASE_FEATURES, CHANGE_FEATURE_GROUPS)."""
+    count_cols = ["store_count", "similar_store_count", "sales_amount", "sales_per_store", "floating_pop", "pop_per_store"]
+    rate_cols = ["open_rate", "close_rate", "franchise_ratio", "weekend_sales_ratio"]
+    prev1, prev2, prev4 = (lagged(df, count_cols + rate_cols, k) for k in (1, 2, 4))
+    prev3 = lagged(df, ["open_rate", "close_rate"], 3)
+    new = {
+        # 전분기 대비
+        "store_count_qoq": growth(df["store_count"], prev1["store_count"]),
+        "sales_qoq": growth(df["sales_amount"], prev1["sales_amount"]),
+        **{f"{c}_qoq": growth(df[c], prev1[c])
+           for c in ["similar_store_count", "sales_per_store", "floating_pop", "pop_per_store"]},
+        **{f"{c}_diff": df[c] - prev1[c] for c in rate_cols},
+        # 전년 동기 대비 (계절 효과를 빼고 1년 사이의 변화를 본다)
+        "store_count_yoy": growth(df["store_count"], prev4["store_count"]),
+        "sales_yoy": growth(df["sales_amount"], prev4["sales_amount"]),
+        "sales_per_store_yoy": growth(df["sales_per_store"], prev4["sales_per_store"]),
+        "floating_pop_yoy": growth(df["floating_pop"], prev4["floating_pop"]),
+        "close_rate_yoy_diff": df["close_rate"] - prev4["close_rate"],
+        # 최근 추세: 한 분기 폐업률은 점포 1~2곳에 크게 흔들리므로 여러 분기를 평균해 안정적인 수준을 본다
+        "close_rate_prev": prev1["close_rate"],
+        "open_rate_prev": prev1["open_rate"],
+        "store_count_2q": growth(df["store_count"], prev2["store_count"]),
+    }
+    for c in ["close_rate", "open_rate"]:
+        new[f"{c}_4q_mean"] = pd.concat([df[c], prev1[c], prev2[c], prev3[c]], axis=1).mean(axis=1)
+    return pd.concat([df, pd.DataFrame(new, index=df.index).replace([np.inf, -np.inf], np.nan)], axis=1)
 
 
 def build_dataset() -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -94,8 +126,7 @@ def build_dataset() -> tuple[pd.DataFrame, pd.DataFrame]:
     # 추정매출은 일반+프랜차이즈 전체(= 유사업종 점포)의 합계이므로 같은 범위의 점포 수로 나눈다
     df["sales_per_store"] = df["sales_amount"] / df["similar_store_count"].replace(0, np.nan)
     df["pop_per_store"] = df["floating_pop"] / df["similar_store_count"].replace(0, np.nan)
-    df = add_qoq(df, "store_count", "store_count_qoq")
-    df = add_qoq(df, "sales_amount", "sales_qoq")
+    df = add_change_features(df)
     for grp in INDUSTRY_GROUPS:
         df[f"grp_{grp}"] = (df["industry_group"] == grp).astype(int)
 

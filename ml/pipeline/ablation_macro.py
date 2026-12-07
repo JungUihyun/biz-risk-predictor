@@ -16,12 +16,12 @@ from sklearn.ensemble import RandomForestClassifier
 from .config import ARTIFACT_DIR, FEATURE_COLS, MACRO_COLS, PROCESSED_DIR, TARGET_COL
 from .train import SEED, scores, split_and_label
 
-BASE_COLS = FEATURE_COLS  # 최종 모델 피처 (상권 17개)
+BASE_COLS = FEATURE_COLS  # 최종 모델 피처 (상권 피처 + 증감률)
 FEATURE_SETS = {
-    "상권 피처만 (17개)": BASE_COLS,
+    f"상권 피처만 ({len(BASE_COLS)}개)": BASE_COLS,
     "+ GDP 성장률": BASE_COLS + ["gdp_growth"],
     "+ GDP, 민간소비": BASE_COLS + ["gdp_growth", "consumption_growth"],
-    "+ 거시지표 5개 전체 (22개)": BASE_COLS + MACRO_COLS,
+    f"+ 거시지표 5개 전체 ({len(BASE_COLS) + len(MACRO_COLS)}개)": BASE_COLS + MACRO_COLS,
 }
 
 

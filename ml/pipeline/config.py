@@ -39,7 +39,8 @@ RISK_BANDS = [(0.0, 0.35, "안정"), (0.35, 0.6, "보통"), (0.6, 1.01, "위험"
 INDUSTRY_GROUPS = {"CS1": "외식업", "CS2": "서비스업", "CS3": "소매업"}
 
 # 모델 입력 피처와 한국어 라벨 (SHAP 시각화/리포트에 사용)
-FEATURES = {
+# 1) 기본 피처 17개 (2차 중간 발표까지 사용)
+BASE_FEATURES = {
     "store_count": "점포 수",
     "similar_store_count": "유사업종 점포 수",
     "franchise_ratio": "프랜차이즈 비율",
@@ -58,6 +59,39 @@ FEATURES = {
     "grp_CS2": "업종: 서비스업",
     "grp_CS3": "업종: 소매업",
 }
+# 2) 증감률 피처 18개 (2차 중간 발표 피드백 "증감률 데이터를 적극적으로 추가" 반영, ablation_change.py로 효과 비교)
+#    개수/금액은 증감률((현재-과거)/과거), 비율(%)은 차이(현재-과거, %p)로 계산한다.
+#    과거 분기 데이터가 없으면(2021년 초, 새로 생긴 조합) 결측 → 같은 분기·업종 중앙값으로 대체
+CHANGE_FEATURE_GROUPS = {
+    "전분기 대비": {
+        "similar_store_count_qoq": "유사업종 점포 수 증감률(전분기 대비)",
+        "sales_per_store_qoq": "점포당 매출 증감률(전분기 대비)",
+        "floating_pop_qoq": "유동인구 증감률(전분기 대비)",
+        "pop_per_store_qoq": "점포당 유동인구 증감률(전분기 대비)",
+        "open_rate_diff": "개업률 변화(전분기 대비, %p)",
+        "close_rate_diff": "폐업률 변화(전분기 대비, %p)",
+        "franchise_ratio_diff": "프랜차이즈 비율 변화(전분기 대비)",
+        "weekend_sales_ratio_diff": "주말 매출 비중 변화(전분기 대비)",
+    },
+    "전년 동기 대비": {
+        "store_count_yoy": "점포 수 증감률(전년 동기 대비)",
+        "sales_yoy": "매출 증감률(전년 동기 대비)",
+        "sales_per_store_yoy": "점포당 매출 증감률(전년 동기 대비)",
+        "floating_pop_yoy": "유동인구 증감률(전년 동기 대비)",
+        "close_rate_yoy_diff": "폐업률 변화(전년 동기 대비, %p)",
+    },
+    "최근 추세": {
+        "close_rate_prev": "직전 분기 폐업률",
+        "open_rate_prev": "직전 분기 개업률",
+        "close_rate_4q_mean": "최근 4개 분기 평균 폐업률",
+        "open_rate_4q_mean": "최근 4개 분기 평균 개업률",
+        "store_count_2q": "점포 수 증감률(2분기 전 대비)",
+    },
+}
+CHANGE_FEATURES = {k: v for group in CHANGE_FEATURE_GROUPS.values() for k, v in group.items()}
+FEATURES = {**BASE_FEATURES, **CHANGE_FEATURES}
+BASE_COLS = list(BASE_FEATURES.keys())
+CHANGE_COLS = list(CHANGE_FEATURES.keys())
 FEATURE_COLS = list(FEATURES.keys())
 
 # 거시경제 지표 (한국은행 ECOS, 분기별 전국 값 — 같은 분기의 모든 행에 동일하게 붙는다)
