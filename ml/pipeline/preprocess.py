@@ -10,7 +10,8 @@
 import numpy as np
 import pandas as pd
 
-from .config import FEATURE_COLS, INDUSTRY_GROUPS, KEY_COLS, MACRO_COLS, MIN_STORES, PROCESSED_DIR, RAW_DIR
+from .config import (FEATURE_COLS, INDUSTRY_GROUPS, KEY_COLS, MACRO_COLS, MIN_STORES, PROCESSED_DIR, RAW_DIR,
+                     TEST_QUARTERS)
 
 
 def quarter_index(code: pd.Series) -> pd.Series:
@@ -155,11 +156,13 @@ def build_dataset() -> tuple[pd.DataFrame, pd.DataFrame]:
     # 추정매출은 37개 업종(전문서비스·오락 등)에 아예 제공되지 않으므로, 대체 전에 제공 여부를 피처로 남긴다
     df["has_sales"] = df["sales_amount"].notna().astype(int)
 
-    # 결측치 현황 → 같은 분기·업종의 중앙값으로 대체, 그래도 남으면 전체 중앙값
+    # 결측치 현황 → 같은 분기·업종의 중앙값으로 대체, 그래도 남으면 학습 구간의 중앙값
+    # (테스트 기간 값이 채우는 값에 섞이지 않도록. 학습 구간 = train.py의 분할과 같은 범위)
     print("결측치 현황:\n", df[FEATURE_COLS].isna().sum()[lambda s: s > 0])
+    in_train_period = df["qidx"] <= df["qidx"].max() - 1 - TEST_QUARTERS
     for col in FEATURE_COLS:
         df[col] = df.groupby(["quarter", "industry_code"])[col].transform(lambda x: x.fillna(x.median()))
-        df[col] = df[col].fillna(df[col].median())
+        df[col] = df[col].fillna(df.loc[in_train_period, col].median())
     df[FEATURE_COLS] = df[FEATURE_COLS].replace([np.inf, -np.inf], 0).astype("float64")
 
     # 다음 분기 폐업률 붙이기 (레이블 원천)

@@ -42,3 +42,9 @@ docs/design/
 .swarm/
 ruvector.db
 .Rhistory
+
+# 제출용 묶음 (PPT, 노트북 사본, 데이터 zip) — 로컬 전용
+submission/
+
+# 제출 전 노트북 실행 확인용 (로컬 전용)
+run_check/

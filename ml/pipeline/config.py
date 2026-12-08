@@ -47,7 +47,7 @@ BASE_FEATURES = {
     "open_rate": "개업률",
     "close_rate": "현재 분기 폐업률",
     "store_count_qoq": "점포 수 증감률(전분기 대비)",
-    "sales_amount": "분기 매출액",
+    "sales_amount": "추정 매출액",
     "sales_per_store": "점포당 매출액",
     "sales_qoq": "매출 증감률(전분기 대비)",
     "weekend_sales_ratio": "주말 매출 비중",
